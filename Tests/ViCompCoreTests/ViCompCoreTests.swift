@@ -79,6 +79,10 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(detail.sessions.map(\.date.day), [1, 2])
         XCTAssertEqual(detail.invoice.number, "1000")
         XCTAssertEqual(detail.fileName, "AL 03.01.2026 to 03.02.2026.pdf")
+        XCTAssertEqual(detail.invoice.date, LocalDate(clock))
+        let newDate = LocalDate(year: 2026, month: 4, day: 1)
+        try store.setDate(newDate, invoiceID: invoiceID)
+        XCTAssertEqual(try store.invoice(invoiceID)?.date, newDate)
 
         // Locked: no edits, no deletes, nothing left to invoice.
         var session = try XCTUnwrap(store.session(a))
@@ -257,6 +261,7 @@ final class ValueTests: XCTestCase {
     func testLocalDate() {
         XCTAssertEqual(LocalDate(string: "2026-03-09")?.description, "2026-03-09")
         XCTAssertEqual(LocalDate(year: 2026, month: 3, day: 9).dotted, "03.09.2026")
+        XCTAssertEqual(LocalDate(year: 2026, month: 3, day: 9).us, "03/09/2026")
         XCTAssertNil(LocalDate(string: "2026-13-01"))
         XCTAssertNil(LocalDate(string: "nope"))
         XCTAssertLessThan(LocalDate(year: 2025, month: 12, day: 31), LocalDate(year: 2026, month: 1, day: 1))

@@ -106,6 +106,13 @@ enum Schema {
         ALTER TABLE counties ADD COLUMN cpt_code TEXT NOT NULL DEFAULT '';
         ALTER TABLE settings ADD COLUMN next_invoice_number INTEGER NOT NULL DEFAULT 1000;
         """,
+
+        // 3: the date printed on an invoice ("YYYY-MM-DD"), editable. Existing
+        // invoices take the local date they were created.
+        """
+        ALTER TABLE invoices ADD COLUMN invoice_date TEXT;
+        UPDATE invoices SET invoice_date = date(created_at, 'unixepoch', 'localtime');
+        """,
     ]
 
     static func migrate(_ db: Database) throws {

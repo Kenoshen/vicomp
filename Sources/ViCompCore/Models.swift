@@ -39,6 +39,9 @@ public struct LocalDate: Hashable, Comparable, CustomStringConvertible {
     /// "MM.DD.YYYY", as used in invoice file names.
     public var dotted: String { String(format: "%02d.%02d.%04d", month, day, year) }
 
+    /// "MM/DD/YYYY", as printed on invoices.
+    public var us: String { String(format: "%02d/%02d/%04d", month, day, year) }
+
     public static func < (a: LocalDate, b: LocalDate) -> Bool {
         (a.year, a.month, a.day) < (b.year, b.month, b.day)
     }
@@ -182,6 +185,8 @@ public struct Invoice: Identifiable, Hashable {
     public var status = InvoiceStatus.draft
     public var totalCents = 0
     public var createdAt = Date()
+    /// The date printed on the invoice: the day it was created unless changed.
+    public var date = LocalDate.today
 
     public var clientName = ""
 

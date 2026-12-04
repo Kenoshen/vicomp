@@ -10,7 +10,7 @@ enum InvoicePDF {
 
     static let pageSize = CGSize(width: 612, height: 792)  // US Letter, points
     // Row budgets per page, sized for two-line descriptions so nothing overflows.
-    static let firstPageRows = 10
+    static let firstPageRows = 8
     static let otherPageRows = 15
     static let footerRows = 3
 
@@ -108,37 +108,42 @@ private struct InvoicePage: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Invoice").font(.system(size: 22, weight: .bold))
-            Text("\(detail.invoice.number)  ·  Date: \(LocalDate(detail.invoice.createdAt).description)")
-                .foregroundColor(muted)
-                .padding(.top, 2)
-                .padding(.bottom, 20)
-
-            HStack(alignment: .top, spacing: 24) {
-                column("From") {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 1) {
                     let f = detail.from
-                    if !f.practiceName.isEmpty { Text(f.practiceName).fontWeight(.semibold) }
-                    lines(f.clinicianName, f.address, cityLine(city: f.city, state: f.state, zip: f.zip),
-                          f.phone.isEmpty ? "" : "Phone: \(f.phone)", f.email.isEmpty ? "" : "Email: \(f.email)",
-                          f.npi.isEmpty ? "" : "NPI: \(f.npi)", f.taxID.isEmpty ? "" : "Tax ID: \(f.taxID)")
-                }
-                column("Bill To (County)") {
-                    if let c = detail.county {
-                        Text(c.name).fontWeight(.semibold)
-                        lines(c.contactName.isEmpty ? "" : "Attn: \(c.contactName)", c.address,
-                              cityLine(city: c.city, state: c.state, zip: c.zip),
-                              c.phone.isEmpty ? "" : "Phone: \(c.phone)", c.email.isEmpty ? "" : "Email: \(c.email)")
+                    if !f.practiceName.isEmpty {
+                        Text(f.practiceName).font(.system(size: 13, weight: .semibold)).padding(.bottom, 2)
                     }
+                    lines(f.clinicianName, f.address, cityLine(city: f.city, state: f.state, zip: f.zip),
+                          f.phone, f.email,
+                          f.npi.isEmpty ? "" : "NPI: \(f.npi)", f.taxID.isEmpty ? "" : "Tax ID: \(f.taxID)")
+                        .font(.system(size: 9))
                 }
-                column("Client") {
-                    Text(detail.client.fullName).fontWeight(.semibold)
-                    lines(detail.client.dateOfBirth.map { "DOB: \($0)" } ?? "",
-                          detail.client.claimNumber.isEmpty ? "" : "Claim #: \(detail.client.claimNumber)")
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("INVOICE").font(.system(size: 22, weight: .bold))
+                    Text("Invoice #: \(detail.invoice.number)").foregroundColor(muted)
+                    Text("Date: \(detail.invoice.date.us)").foregroundColor(muted)
                 }
             }
-            .padding(.bottom, 20)
+
+            column("Service For") {
+                lines("Name: \(detail.client.fullName)",
+                      detail.client.dateOfBirth.map { "DOB: \($0.us)" } ?? "",
+                      detail.client.claimNumber.isEmpty ? "" : "Claim #: \(detail.client.claimNumber)")
+            }
+
+            column("Bill To") {
+                if let c = detail.county {
+                    Text(c.name).fontWeight(.semibold)
+                    lines(c.contactName.isEmpty ? "" : "Attn: \(c.contactName)", c.address,
+                          cityLine(city: c.city, state: c.state, zip: c.zip), c.phone, c.email)
+                }
+            }
+            .padding(.bottom, 4)
         }
+        .padding(.bottom, 16)
     }
 
     private var continuation: some View {
@@ -149,24 +154,24 @@ private struct InvoicePage: View {
 
     private var table: some View {
         VStack(spacing: 0) {
-            row(date: "DATE", cpt: "CPT", description: "DESCRIPTION", minutes: "MINUTES", amount: "AMOUNT")
+            row(date: "DATE", description: "SERVICE DESCRIPTION", cpt: "CPT CODE", length: "LENGTH", amount: "AMOUNT")
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundColor(muted)
                 .background(Color(red: 0.96, green: 0.96, blue: 0.96))
             ForEach(Array(detail.sessions[rows])) { s in
-                row(date: s.date.description, cpt: s.cptCode,
+                row(date: s.date.us,
                     description: s.notes.isEmpty ? InvoicePDF.defaultDescription : s.notes,
-                    minutes: "\(s.durationMinutes)", amount: Money.format(s.amountCents))
+                    cpt: s.cptCode, length: "\(s.durationMinutes) min", amount: Money.format(s.amountCents))
             }
         }
     }
 
-    private func row(date: String, cpt: String, description: String, minutes: String, amount: String) -> some View {
+    private func row(date: String, description: String, cpt: String, length: String, amount: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(date).frame(width: 66, alignment: .leading)
-            Text(cpt).frame(width: 44, alignment: .leading)
             Text(description).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            Text(minutes).frame(width: 50, alignment: .leading)
+            Text(cpt).frame(width: 50, alignment: .leading)
+            Text(length).frame(width: 50, alignment: .leading)
             Text(amount).frame(width: 74, alignment: .trailing)
         }
         .monospacedDigit()
@@ -197,10 +202,11 @@ private struct InvoicePage: View {
     private func column<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title.uppercased())
-                .font(.system(size: 8, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundColor(muted)
                 .padding(.bottom, 3)
             content()
+                .font(.system(size: 9))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -26,6 +26,9 @@ struct InvoiceDetailView: View {
 
     private func content(_ d: InvoiceDetail) -> some View {
         VStack(alignment: .leading, spacing: 16) {
+            DatePicker("Invoice date", selection: dateBinding(d), displayedComponents: .date)
+                .fixedSize()
+                .help("The date printed on the invoice")
             HStack(alignment: .top, spacing: 28) {
                 block("From") {
                     let f = d.from
@@ -60,9 +63,9 @@ struct InvoiceDetailView: View {
 
             Table(d.sessions) {
                 TableColumn("Date") { Text($0.date.description).monospacedDigit() }.width(90)
-                TableColumn("CPT", value: \.cptCode).width(60)
-                TableColumn("Description") { Text($0.notes.isEmpty ? InvoicePDF.defaultDescription : $0.notes) }
-                TableColumn("Minutes") { Text("\($0.durationMinutes)").monospacedDigit() }.width(60)
+                TableColumn("Service Description") { Text($0.notes.isEmpty ? InvoicePDF.defaultDescription : $0.notes) }
+                TableColumn("CPT Code", value: \.cptCode).width(70)
+                TableColumn("Length") { Text("\($0.durationMinutes) min").monospacedDigit() }.width(60)
                 TableColumn("Amount") { Text(Money.format($0.amountCents)).monospacedDigit() }.width(90)
             }
 
@@ -97,6 +100,12 @@ struct InvoiceDetailView: View {
     private func statusBinding(_ d: InvoiceDetail) -> Binding<InvoiceStatus> {
         Binding(get: { d.invoice.status }, set: { status in
             model.perform { try model.store.setStatus(status, invoiceID: d.invoice.id) }
+        })
+    }
+
+    private func dateBinding(_ d: InvoiceDetail) -> Binding<Date> {
+        Binding(get: { d.invoice.date.date() }, set: { date in
+            model.perform { try model.store.setDate(LocalDate(date), invoiceID: d.invoice.id) }
         })
     }
 

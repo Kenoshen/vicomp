@@ -322,7 +322,7 @@ public final class Store {
     // Append further conditions with " AND ...".
     private static let invoiceSelect = """
         SELECT i.id, i.client_id, i.invoice_number, i.status, i.total_cents, i.created_at,
-            c.first_name || ' ' || c.last_name
+            c.first_name || ' ' || c.last_name, i.invoice_date
         FROM invoices i
         JOIN clients c ON c.id = i.client_id
         WHERE i.deleted_at IS NULL AND c.deleted_at IS NULL
@@ -333,6 +333,7 @@ public final class Store {
         i.id = r.int(0); i.clientID = r.int(1); i.number = r.text(2)
         i.status = InvoiceStatus(rawValue: r.text(3)) ?? .draft
         i.totalCents = Int(r.int(4)); i.createdAt = date(r.int(5)); i.clientName = r.text(6)
+        i.date = r.optionalText(7).flatMap(LocalDate.init(string:)) ?? LocalDate(i.createdAt)
         return i
     }
 
@@ -362,9 +363,10 @@ public final class Store {
             try db.run("UPDATE settings SET next_invoice_number = ? WHERE id = 1", [.int(number + 1)])
 
             let invoiceID = try db.insert("""
-                INSERT INTO invoices (client_id, invoice_number, status, total_cents, created_at)
-                VALUES (?, ?, 'draft', ?, ?)
-                """, [.int(clientID), .text(String(number)), .int(total), timestamp])
+                INSERT INTO invoices (client_id, invoice_number, status, total_cents, created_at, invoice_date)
+                VALUES (?, ?, 'draft', ?, ?, ?)
+                """, [.int(clientID), .text(String(number)), .int(total), timestamp,
+                      .text(LocalDate(now()).description)])
             let stamped = try db.run("""
                 UPDATE sessions SET invoice_id = ?
                 WHERE client_id = ? AND invoice_id IS NULL AND wont_bill_at IS NULL
@@ -376,6 +378,10 @@ public final class Store {
 
     public func setStatus(_ status: InvoiceStatus, invoiceID: Int64) throws {
         try db.run("UPDATE invoices SET status = ? WHERE id = ?", [.text(status.rawValue), .int(invoiceID)])
+    }
+
+    public func setDate(_ date: LocalDate, invoiceID: Int64) throws {
+        try db.run("UPDATE invoices SET invoice_date = ? WHERE id = ?", [.text(date.description), .int(invoiceID)])
     }
 
     /// Soft delete: stamps deleted_at and releases the invoice's sessions,

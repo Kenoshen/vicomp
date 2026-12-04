@@ -21,7 +21,7 @@ struct InvoicesView: View {
                 Table(rows, selection: $selection) {
                     TableColumn("Number", value: \.number)
                     TableColumn("Client", value: \.clientName)
-                    TableColumn("Created") { Text(LocalDate($0.createdAt).description).monospacedDigit() }
+                    TableColumn("Date") { Text($0.date.description).monospacedDigit() }
                     TableColumn("Status") { StatusBadge(status: $0.status) }.width(70)
                     TableColumn("Total") { Text(Money.format($0.totalCents)).monospacedDigit() }
                 }
