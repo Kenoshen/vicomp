@@ -1,93 +1,104 @@
 # ViComp
 
-Stands for Victim's Compensation and is used to track and send invoices.
+Stands for Victim's Compensation. A Mac app for tracking counseling sessions and
+billing them to counties as invoices.
 
-Single-user web app: Go (`net/http` + `html/template`), HTMX, Postgres,
-Gotenberg for PDF rendering. Runs entirely in containers.
+ViComp is a native macOS app (SwiftUI, macOS 13+). People install it from a DMG.
 
-## Models
+## Privacy
 
-| Model      | Notes                                                                 |
-|------------|----------------------------------------------------------------------|
-| County     | Payer agency: name, contact, address, phone, email.                  |
-| Clinician  | Provider: name, credentials, NPI, tax id, address, phone, email. Has clients. |
-| Client     | Linked to one County and one Clinician. Has sessions and invoices.   |
-| Session    | Dated appointment for a client: `amount`, `duration_minutes`, `cpt_code` (defaults to 90834). |
-| Invoice    | Created by rolling up every not-yet-invoiced session for a client.   |
+- **All data stays on the Mac it was entered on.** It is stored in one SQLite file,
+  `~/Library/Application Support/ViComp/ViComp.sqlite`. Its folder is readable
+  only by the user's account (mode 700, file 600). It is not in iCloud or any
+  synced folder.
+- **The app makes no network requests except the update check.** It has no
+  server, no analytics, no crash reporting and no web views. Invoice PDFs are
+  drawn on the Mac. The only code that goes online is
+  [Sparkle](https://sparkle-project.org), which fetches the update feed
+  (`SUFeedURL` in `Resources/Info.plist`). System profiling is off
+  (`SUEnableSystemProfiling`), and updates are never installed without asking
+  (`SUAllowsAutomaticUpdates`).
+- **Backups are manual.** Use **File → Back Up Data…**: it writes a full copy of
+  the database to a file the user chooses. If the Mac is lost, any data that
+  wasn't backed up is lost with it.
 
-**Settings** (`/settings`, a single row):
+To check that it holds no network connections while running:
+`lsof -nP -i -a -p $(pgrep -x ViComp)` prints nothing.
 
-- **Practice / billing details** — practice name, address, phone, email, tax id,
-  NPI. These form the invoice "From" block. Any field a clinician fills in on
-  their own record overrides the setting for that clinician's invoices; fields
-  the clinician leaves blank fall back to Settings.
-- **Make checks payable to** — printed in the invoice PDF footer.
-- **Session defaults** — rate, length in minutes, CPT code — pre-fill a new
-  session; each stays editable per session.
+## Features
 
-Once a session is attached to an invoice it is locked: it can't be edited,
-deleted, or invoiced again. Deleting an invoice releases its sessions (they
-become uninvoiced and can be billed on a new invoice).
+| Section    | What it holds |
+|------------|---------------|
+| Counties   | Payer agencies: name, contact, address, phone, email. |
+| Clinicians | Providers: name, credentials, NPI, tax ID, address, phone, email. Selecting one lists their clients. |
+| Clients    | Linked to one county and one clinician. Date of birth, claim number, notes. |
+| Sessions   | Date, minutes, amount, CPT code (default 90834) and notes. New sessions start from the Settings defaults. |
+| Invoices   | Created per client by rolling up every session not yet invoiced. Status: draft, sent, paid. |
+| Settings   | Practice and billing details (the invoice "From" block), "make checks payable to", session defaults. |
 
-## Run
+- A clinician's own address, contact or ID fields override the practice details
+  on their invoices. Fields they leave blank fall back to Settings.
+- Once a session is on an invoice it is locked: it can't be edited, deleted or
+  invoiced again. Deleting the invoice releases its sessions.
+- Invoices open in their own window with **Save PDF…** (⌘S) and **Print…** (⌘P).
+  PDFs are US Letter and split onto more pages when needed.
+- Deleting a client also deletes their sessions and invoices. Deleting a county
+  or clinician only unlinks them from clients.
+- Overview shows unbilled, outstanding and paid totals.
 
-```sh
-make up        # build + start everything in the background
-make logs      # follow app logs
-make down      # stop (keeps data)   /   make reset  (stop + wipe db)
-```
+Keyboard: ⌘1–⌘7 switch sections, ⌘N adds a session, ⇧⌘N adds a client, ⇧⌘I
+starts an invoice, ⌘, opens Settings, ⇧⌘B backs up.
 
-`make` on its own lists every target. Plain `docker compose up --build` works too.
+## Develop
 
-- App:       http://localhost:8090
-- Postgres:  localhost:5433  (user/pass/db all `vicomp`)
-- Gotenberg: http://localhost:3001
-
-Schema is created automatically on startup from `migrations/*.sql`.
-
-The `app` container runs [air](https://github.com/air-verse/air): the repo is
-bind-mounted into it, so saving a `.go`, `.html`, `.css`, or `.sql` file
-rebuilds and restarts the server in place — no `make` command needed.
-
-## Invoice flow
-
-1. Create a County and a Clinician.
-2. Create a Client, linking it to that County and Clinician.
-3. Add Sessions for the Client (date + amount).
-4. Invoices → New Invoice → pick the Client. The uninvoiced sessions and a
-   total preview load via HTMX. Click **Generate Invoice**.
-5. On the invoice page, **Download PDF** renders it through Gotenberg. The PDF
-   carries the clinician's details, the county's details, the client info, one
-   line per session (date, minutes, amount) and the total.
-
-A Gmail OAuth "send" step is intentionally out of scope for now — download only.
-
-## Local development (run the Go app on the host instead of in Docker)
+Needs Xcode or the Command Line Tools, plus `brew install create-dmg` to make
+the DMG.
 
 ```sh
-make dev
+make run     # build and launch from the terminal (updates disabled)
+make test    # core tests: storage, invoicing, money, pagination
+make app     # build/ViComp.app and build/ViComp.dmg, ad-hoc signed
+make open    # build the bundle and open it
 ```
 
-Starts db + gotenberg in Docker and runs `go run ./cmd/vicomp` on the host
-against them. Equivalent to:
+`make run` and `make open` use the same database as the installed app.
 
-```sh
-docker compose up -d db gotenberg
-DATABASE_URL='postgres://vicomp:vicomp@localhost:5433/vicomp?sslmode=disable' \
-GOTENBERG_URL='http://localhost:3001' \
-go run ./cmd/vicomp
-```
+### Layout
 
-## Layout
+| Path | What it is |
+|---|---|
+| `Sources/ViCompCore/` | Models, SQLite access (system `libsqlite3`, no dependencies), schema migrations, invoice logic. No UI, so `swift test` covers it. |
+| `Sources/ViCompCore/Schema.swift` | Migrations, tracked with `PRAGMA user_version`. Add new ones at the end and never edit a shipped one. |
+| `Sources/ViComp/` | The SwiftUI app: one file per section, `InvoicePDF.swift` for PDFs, `Updater.swift` for Sparkle. |
+| `Resources/` | `Info.plist`, icon, DMG background. |
+| `scripts/` | Build, signing, update feed and artwork scripts, from the macOS app template. |
+| `app.env` | App name, bundle ID and GitHub repository, read by the scripts and CI. |
 
-```
-cmd/vicomp/main.go      entrypoint: config, db connect, migrate, serve
-internal/db             pool + migration runner
-internal/models         plain structs
-internal/store          one file per model, raw SQL via pgx
-internal/pdf            Gotenberg HTML->PDF client
-internal/web            routes + handlers (one file per model)
-templates/              layout.html + pages/*.html (html/template)
-static/app.css
-migrations/*.sql        001 schema · 002 settings + session cpt_code · 003 practice details
-```
+Money is stored as integer cents, dates as `YYYY-MM-DD` text and timestamps as
+Unix seconds.
+
+## Releases and auto-updates
+
+This works the same way as the template it came from
+(`~/Documents/macos-menubar-app-template`). See that README for the full
+signing walkthrough. In short:
+
+1. **Once per Apple team:** create a Developer ID certificate and an App Store
+   Connect API key (`scripts/signing/new-developer-id.sh`, then `make-p12.sh`).
+2. **Once for this app:** `scripts/signing/sparkle-keys.sh ~/Keys/vicomp`. This
+   writes the public key into `Resources/Info.plist`; commit that change. Until
+   then the app runs with updates turned off. Back up the private key: without
+   it, installed copies can never be updated.
+3. Set the six repository secrets with `scripts/signing/set-github-secrets.sh`.
+4. Release by pushing a tag:
+   ```sh
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+   The workflow tests, builds a universal app, signs and notarizes it, and
+   publishes the DMG and `appcast.xml` to a GitHub release. Installed copies
+   check `releases/latest/download/appcast.xml` once a day, or right away from
+   **ViComp → Check for Updates…**.
+
+The repository must be public for the update feed and DMG to download without a
+GitHub login.
