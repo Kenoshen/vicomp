@@ -102,3 +102,9 @@ signing walkthrough. In short:
 
 The repository must be public for the update feed and DMG to download without a
 GitHub login.
+
+## License
+
+[MIT](LICENSE). The app bundles [Sparkle](https://github.com/sparkle-project/Sparkle),
+which has its own MIT license; `build-app.sh` copies both notices into the app's
+`Contents/Resources`.
