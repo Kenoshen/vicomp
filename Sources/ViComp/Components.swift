@@ -75,6 +75,43 @@ struct IntField: View {
     }
 }
 
+/// A dollar amount that may be left blank (nil), e.g. "use the default".
+struct OptionalMoneyField: View {
+    let title: String
+    @Binding var cents: Int?
+    let placeholder: String
+    @State private var text = ""
+
+    var body: some View {
+        TextField(title, text: $text, prompt: Text(placeholder))
+            .onAppear { text = cents.map(MoneyField.string) ?? "" }
+            .onChange(of: text) { newValue in
+                if newValue.trimmingCharacters(in: .whitespaces).isEmpty {
+                    cents = nil
+                } else if let value = MoneyField.parse(newValue) {
+                    cents = value
+                }
+            }
+    }
+}
+
+/// A whole number that may be left blank (nil).
+struct OptionalIntField: View {
+    let title: String
+    @Binding var value: Int?
+    let placeholder: String
+    @State private var text = ""
+
+    var body: some View {
+        TextField(title, text: $text, prompt: Text(placeholder))
+            .onAppear { text = value.map(String.init) ?? "" }
+            .onChange(of: text) { newValue in
+                let trimmed = newValue.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty { value = nil } else if let n = Int(trimmed), n >= 0 { value = n }
+            }
+    }
+}
+
 extension LocalDate {
     /// A binding for DatePicker, which works in Date.
     static func binding(_ source: Binding<LocalDate>) -> Binding<Date> {

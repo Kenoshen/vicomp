@@ -36,6 +36,9 @@ public struct LocalDate: Hashable, Comparable, CustomStringConvertible {
 
     public var description: String { String(format: "%04d-%02d-%02d", year, month, day) }
 
+    /// "MM.DD.YYYY", as used in invoice file names.
+    public var dotted: String { String(format: "%02d.%02d.%04d", month, day, year) }
+
     public static func < (a: LocalDate, b: LocalDate) -> Bool {
         (a.year, a.month, a.day) < (b.year, b.month, b.day)
     }
@@ -79,6 +82,10 @@ public struct County: Identifiable, Hashable {
     public var zip = ""
     public var phone = ""
     public var email = ""
+    /// Session defaults for this county's clients; nil or empty uses Settings.
+    public var rateCents: Int?
+    public var sessionMinutes: Int?
+    public var cptCode = ""
     public var createdAt = Date()
 
     public init() {}
@@ -119,6 +126,8 @@ public struct Client: Identifiable, Hashable {
     public var claimNumber = ""
     public var notes = ""
     public var createdAt = Date()
+    /// Archived clients stay in the client list but leave every picker.
+    public var archivedAt: Date?
 
     // Joined for display; ignored on save.
     public var countyName = ""
@@ -127,6 +136,13 @@ public struct Client: Identifiable, Hashable {
     public init() {}
 
     public var fullName: String { "\(firstName) \(lastName)" }
+    public var isArchived: Bool { archivedAt != nil }
+
+    /// "AL" for Ana Lopez.
+    public var initials: String {
+        [firstName, lastName].compactMap { $0.trimmingCharacters(in: .whitespaces).first }
+            .map { String($0).uppercased() }.joined()
+    }
 }
 
 public struct Session: Identifiable, Hashable {
@@ -139,6 +155,8 @@ public struct Session: Identifiable, Hashable {
     public var notes = ""
     public var invoiceID: Int64?
     public var createdAt = Date()
+    /// When the user chose never to bill this session; it then stays off invoices.
+    public var wontBillAt: Date?
 
     // Joined for display; ignored on save.
     public var clientName = ""
@@ -148,6 +166,7 @@ public struct Session: Identifiable, Hashable {
 
     /// Invoiced sessions can't be edited or deleted, so invoice totals stay true.
     public var isLocked: Bool { invoiceID != nil }
+    public var wontBill: Bool { wontBillAt != nil }
 }
 
 public enum InvoiceStatus: String, CaseIterable, Identifiable {
@@ -236,6 +255,14 @@ public struct InvoiceDetail {
     public var from: FromParty
 
     public var totalCents: Int { sessions.reduce(0) { $0 + $1.amountCents } }
+
+    /// "AL 03.01.2026 to 03.29.2026.pdf": client initials and the session date range.
+    public var fileName: String {
+        guard let first = sessions.map(\.date).min(), let last = sessions.map(\.date).max() else {
+            return "\(client.initials) \(invoice.number).pdf"
+        }
+        return "\(client.initials) \(first.dotted) to \(last.dotted).pdf"
+    }
 }
 
 /// "City, ST 12345", dropping whatever parts are blank.

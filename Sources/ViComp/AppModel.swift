@@ -69,6 +69,9 @@ final class AppModel: ObservableObject {
     /// Bumped on every reload, for views that query the store directly.
     @Published private(set) var revision = 0
 
+    /// Clients offered in pickers: archived ones are left out.
+    var activeClients: [Client] { clients.filter { !$0.isArchived } }
+
     init(store: Store) {
         self.store = store
         reload()

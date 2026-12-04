@@ -10,7 +10,9 @@ struct ClientsView: View {
     @State private var query = ""
 
     private var rows: [Client] {
-        model.clients.filter { matches(query, $0.fullName, $0.countyName, $0.clinicianName, $0.claimNumber) }
+        model.clients.filter {
+            matches(query, $0.fullName, $0.countyName, $0.clinicianName, $0.claimNumber, $0.isArchived ? "Archived" : "")
+        }
     }
 
     var body: some View {
@@ -19,7 +21,12 @@ struct ClientsView: View {
                 EmptyState(text: "No clients yet.", action: "New Client") { editing = Client() }
             } else {
                 Table(rows, selection: $selection) {
-                    TableColumn("Name", value: \.fullName)
+                    TableColumn("Name") { c in
+                        HStack(spacing: 6) {
+                            Text(c.fullName)
+                            if c.isArchived { ArchivedBadge() }
+                        }
+                    }
                     TableColumn("Date of Birth") { Text($0.dateOfBirth?.description ?? "") }
                     TableColumn("County", value: \.countyName)
                     TableColumn("Clinician", value: \.clinicianName)
@@ -28,8 +35,13 @@ struct ClientsView: View {
                 .contextMenu(forSelectionType: Client.ID.self) { ids in
                     if let c = find(ids) {
                         Button("Edit…") { editing = c }
-                        Button("New Session…") { addSession(for: c) }
+                        if !c.isArchived {
+                            Button("New Session…") { addSession(for: c) }
+                        }
                         Divider()
+                        Button(c.isArchived ? "Unarchive" : "Archive") {
+                            model.perform { try model.store.setArchived(!c.isArchived, clientID: c.id) }
+                        }
                         Button("Delete…") { deleting = c }
                     }
                 } primaryAction: { ids in
@@ -46,7 +58,7 @@ struct ClientsView: View {
         .sheet(item: $editing) { ClientForm(client: $0) }
         .sheet(item: $newSession) { SessionForm(session: $0) }
         .confirmDelete($deleting, title: { "Delete \($0.fullName)?" },
-                       message: { _ in "This also deletes all of their sessions and invoices. It can't be undone." }) { c in
+                       message: { _ in "They, their sessions and their invoices will no longer appear anywhere in ViComp. To keep them in the client list but out of pickers, archive them instead." }) { c in
             model.perform { try model.store.deleteClient(c.id) }
         }
     }
@@ -59,6 +71,17 @@ struct ClientsView: View {
         do { newSession = try model.store.newSession(clientID: client.id) } catch {
             model.errorMessage = error.localizedDescription
         }
+    }
+}
+
+struct ArchivedBadge: View {
+    var body: some View {
+        Text("Archived")
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Color.secondary.opacity(0.18), in: Capsule())
+            .foregroundStyle(.secondary)
     }
 }
 

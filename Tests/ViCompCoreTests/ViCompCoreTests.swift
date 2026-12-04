@@ -77,7 +77,8 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(detail.invoice.totalCents, 15_050)
         XCTAssertEqual(detail.totalCents, 15_050)
         XCTAssertEqual(detail.sessions.map(\.date.day), [1, 2])
-        XCTAssertEqual(detail.invoice.number, "INV-\(Self.stamp(clock))-\(clientID)")
+        XCTAssertEqual(detail.invoice.number, "1000")
+        XCTAssertEqual(detail.fileName, "AL 03.01.2026 to 03.02.2026.pdf")
 
         // Locked: no edits, no deletes, nothing left to invoice.
         var session = try XCTUnwrap(store.session(a))
@@ -89,29 +90,102 @@ final class StoreTests: XCTestCase {
             XCTAssertEqual($0 as? StoreError, .noUninvoicedSessions)
         }
 
-        // Deleting the invoice releases its sessions.
+        // Deleting the invoice releases its sessions, but keeps the row, stamped.
+        clock += 60
         try store.deleteInvoice(invoiceID)
         XCTAssertFalse(try XCTUnwrap(store.session(a)).isLocked)
         XCTAssertEqual(try store.uninvoicedSessions(clientID: clientID).count, 2)
+        XCTAssertNil(try store.invoice(invoiceID))
+        XCTAssertTrue(try store.invoices().isEmpty)
+        let deletedAt = try store.db.queryOne("SELECT deleted_at FROM invoices WHERE id = ?", [.int(invoiceID)]) {
+            $0.optionalInt(0)
+        }
+        XCTAssertEqual(deletedAt, Int64(clock.timeIntervalSince1970))
     }
 
-    func testInvoiceNumbersStayUniqueWithinOneSecond() throws {
+    func testInvoiceNumbersCountUpFrom1000AndAreNeverReused() throws {
         let clientID = try makeClient()
         _ = try addSession(client: clientID, cents: 100)
         let first = try store.createInvoice(clientID: clientID)
         _ = try addSession(client: clientID, cents: 200)
         let second = try store.createInvoice(clientID: clientID)
-        XCTAssertNotEqual(try store.invoice(first)?.number, try store.invoice(second)?.number)
+        XCTAssertEqual(try store.invoice(first)?.number, "1000")
+        XCTAssertEqual(try store.invoice(second)?.number, "1001")
+
+        try store.deleteInvoice(second)
+        let third = try store.createInvoice(clientID: clientID)
+        XCTAssertEqual(try store.invoice(third)?.number, "1002")
     }
 
-    func testDeletingClientCascades() throws {
+    func testDeletingClientIsSoft() throws {
         let clientID = try makeClient()
         _ = try addSession(client: clientID, cents: 100)
         _ = try store.createInvoice(clientID: clientID)
         _ = try addSession(client: clientID, cents: 100)
         try store.deleteClient(clientID)
+
+        XCTAssertNil(try store.client(clientID))
+        XCTAssertTrue(try store.clients().isEmpty)
         XCTAssertTrue(try store.sessions().isEmpty)
         XCTAssertTrue(try store.invoices().isEmpty)
+        XCTAssertEqual(try store.summary(), Store.Summary())
+        // Still in the file, stamped.
+        let rows = try store.db.queryOne("""
+            SELECT deleted_at, (SELECT COUNT(*) FROM sessions), (SELECT COUNT(*) FROM invoices)
+            FROM clients WHERE id = ?
+            """, [.int(clientID)]) { [$0.int(0), $0.int(1), $0.int(2)] }
+        XCTAssertEqual(rows, [Int64(clock.timeIntervalSince1970), 2, 1])
+    }
+
+    func testArchivedClientStaysListed() throws {
+        let clientID = try makeClient()
+        try store.setArchived(true, clientID: clientID)
+        XCTAssertEqual(try store.clients().map(\.isArchived), [true])
+        try store.setArchived(false, clientID: clientID)
+        XCTAssertEqual(try store.clients().map(\.isArchived), [false])
+    }
+
+    func testWontBillSessionsStayOffInvoices() throws {
+        let clientID = try makeClient()
+        let skipped = try addSession(client: clientID, cents: 7_000, day: 1)
+        _ = try addSession(client: clientID, cents: 1_000, day: 2)
+        try store.setWontBill(true, sessionID: skipped)
+
+        XCTAssertTrue(try XCTUnwrap(store.session(skipped)).wontBill)
+        XCTAssertEqual(try store.summary().uninvoicedCents, 1_000)
+        let invoiceID = try store.createInvoice(clientID: clientID)
+        XCTAssertEqual(try store.invoiceDetail(invoiceID).totalCents, 1_000)
+        XCTAssertNil(try store.session(skipped)?.invoiceID)
+        XCTAssertThrowsError(try store.createInvoice(clientID: clientID)) {
+            XCTAssertEqual($0 as? StoreError, .noUninvoicedSessions)
+        }
+
+        try store.setWontBill(false, sessionID: skipped)
+        XCTAssertEqual(try store.uninvoicedSessions(clientID: clientID).map(\.id), [skipped])
+    }
+
+    func testCountyOverridesSessionDefaults() throws {
+        var st = try store.settings()
+        st.defaultSessionRateCents = 10_000
+        st.defaultSessionMinutes = 50
+        try store.save(st)
+
+        var county = County()
+        county.name = "Dane"
+        county.rateCents = 12_000
+        county.cptCode = "90837"
+        let countyID = try store.save(county)
+        let clientID = try makeClient(county: countyID)
+
+        let s = try store.newSession(clientID: clientID)
+        XCTAssertEqual(s.amountCents, 12_000)
+        XCTAssertEqual(s.durationMinutes, 50, "unset override falls back to Settings")
+        XCTAssertEqual(s.cptCode, "90837")
+        XCTAssertEqual(try store.county(countyID)?.sessionMinutes, nil)
+
+        let plain = try store.newSession(clientID: try makeClient())
+        XCTAssertEqual(plain.amountCents, 10_000)
+        XCTAssertEqual(plain.cptCode, "90834")
     }
 
     func testSummary() throws {
@@ -143,13 +217,6 @@ final class StoreTests: XCTestCase {
         c.name = "O'Brien'); DROP TABLE counties; --"
         try store.save(c)
         XCTAssertEqual(try store.counties().map(\.name), [c.name])
-    }
-
-    private static func stamp(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyyMMdd-HHmmss"
-        return f.string(from: date)
     }
 }
 
@@ -189,6 +256,7 @@ final class ValueTests: XCTestCase {
 
     func testLocalDate() {
         XCTAssertEqual(LocalDate(string: "2026-03-09")?.description, "2026-03-09")
+        XCTAssertEqual(LocalDate(year: 2026, month: 3, day: 9).dotted, "03.09.2026")
         XCTAssertNil(LocalDate(string: "2026-13-01"))
         XCTAssertNil(LocalDate(string: "nope"))
         XCTAssertLessThan(LocalDate(year: 2025, month: 12, day: 31), LocalDate(year: 2026, month: 1, day: 1))

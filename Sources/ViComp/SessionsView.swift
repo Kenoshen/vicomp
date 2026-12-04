@@ -12,16 +12,17 @@ struct SessionsView: View {
 
     private var rows: [Session] {
         model.sessions.filter {
-            (!uninvoicedOnly || !$0.isLocked) && matches(query, $0.clientName, $0.cptCode, $0.notes, $0.invoiceNumber)
+            (!uninvoicedOnly || (!$0.isLocked && !$0.wontBill))
+                && matches(query, $0.clientName, $0.cptCode, $0.notes, $0.invoiceNumber)
         }
     }
 
     var body: some View {
         Group {
             if model.sessions.isEmpty {
-                EmptyState(text: model.clients.isEmpty ? "Add a client first, then record their sessions." : "No sessions yet.",
-                           action: model.clients.isEmpty ? "Go to Clients" : "New Session") {
-                    if model.clients.isEmpty { model.section = .clients } else { startNew() }
+                EmptyState(text: model.activeClients.isEmpty ? "Add a client first, then record their sessions." : "No sessions yet.",
+                           action: model.activeClients.isEmpty ? "Go to Clients" : "New Session") {
+                    if model.activeClients.isEmpty { model.section = .clients } else { startNew() }
                 }
             } else {
                 Table(rows, selection: $selection) {
@@ -35,6 +36,9 @@ struct SessionsView: View {
                     TableColumn("Invoice") { s in
                         if s.isLocked {
                             Label(s.invoiceNumber, systemImage: "lock.fill").labelStyle(.titleAndIcon)
+                        } else if s.wontBill {
+                            Label("Won't bill", systemImage: "nosign").labelStyle(.titleAndIcon)
+                                .foregroundStyle(.secondary)
                         } else {
                             Text("Not invoiced").foregroundStyle(.secondary)
                         }
@@ -47,6 +51,10 @@ struct SessionsView: View {
                             Button("Open Invoice") { openWindow(id: "invoice", value: invoiceID) }
                         } else {
                             Button("Edit…") { editing = s }
+                            Button(s.wontBill ? "Mark as Billable" : "Mark as Won't Bill") {
+                                model.perform { try model.store.setWontBill(!s.wontBill, sessionID: s.id) }
+                            }
+                            Divider()
                             Button("Delete…") { deleting = s }
                         }
                     }
@@ -64,9 +72,9 @@ struct SessionsView: View {
             Toggle(isOn: $uninvoicedOnly) {
                 Label("Not Invoiced Only", systemImage: "line.3.horizontal.decrease.circle")
             }
-            .help("Show only sessions not yet on an invoice")
+            .help("Show only sessions still waiting to be invoiced")
             Button { startNew() } label: { Label("New Session", systemImage: "plus") }
-                .disabled(model.clients.isEmpty)
+                .disabled(model.activeClients.isEmpty)
         }
         .onNewRequest(.sessions, model: model) { startNew() }
         .sheet(item: $editing) { SessionForm(session: $0) }
@@ -81,7 +89,7 @@ struct SessionsView: View {
     }
 
     private func startNew() {
-        guard !model.clients.isEmpty else {
+        guard !model.activeClients.isEmpty else {
             model.section = .clients
             return
         }
@@ -92,6 +100,13 @@ struct SessionsView: View {
 struct SessionForm: View {
     @EnvironmentObject private var model: AppModel
     @State var session: Session
+    /// Bumped when defaults are refilled, so the text fields pick up new values.
+    @State private var defaultsRevision = 0
+
+    /// Active clients, plus this session's own client if it has been archived.
+    private var pickerClients: [Client] {
+        model.clients.filter { !$0.isArchived || $0.id == session.clientID }
+    }
 
     var body: some View {
         EditSheet(title: session.id == 0 ? "New Session" : "Edit Session",
@@ -103,22 +118,31 @@ struct SessionForm: View {
             Section {
                 Picker("Client", selection: $session.clientID) {
                     if session.clientID == 0 { Text("Choose…").tag(Int64(0)) }
-                    ForEach(model.clients) { Text($0.fullName).tag($0.id) }
+                    ForEach(pickerClients) { Text($0.fullName).tag($0.id) }
                 }
                 DatePicker("Date", selection: LocalDate.binding($session.date), displayedComponents: .date)
             }
             Section {
                 IntField(title: "Minutes", value: $session.durationMinutes)
+                    .id("minutes-\(defaultsRevision)")
                 MoneyField(title: "Amount ($)", cents: $session.amountCents)
+                    .id("amount-\(defaultsRevision)")
                 TextField("CPT code", text: $session.cptCode, prompt: Text(ViCompCore.Settings.fallbackCPTCode))
             } footer: {
-                Text("New sessions start with the defaults from Settings.")
+                Text("New sessions start with the client's county defaults, or the defaults from Settings.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Notes (shown as the line description on the invoice)") {
                 TextEditor(text: $session.notes)
                     .frame(minHeight: 60)
             }
+        }
+        .onChange(of: session.clientID) { clientID in
+            guard session.id == 0, let defaults = try? model.store.newSession(clientID: clientID) else { return }
+            session.durationMinutes = defaults.durationMinutes
+            session.amountCents = defaults.amountCents
+            session.cptCode = defaults.cptCode
+            defaultsRevision += 1
         }
     }
 }

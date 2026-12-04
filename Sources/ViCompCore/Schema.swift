@@ -92,6 +92,20 @@ enum Schema {
         );
         INSERT INTO settings (id) VALUES (1);
         """,
+
+        // 2: soft deletes and archiving (Unix-second timestamps, NULL = not
+        // set), sessions marked as never to be billed, per-county session
+        // defaults (NULL / '' = use Settings), and sequential invoice numbers.
+        """
+        ALTER TABLE clients ADD COLUMN archived_at INTEGER;
+        ALTER TABLE clients ADD COLUMN deleted_at INTEGER;
+        ALTER TABLE invoices ADD COLUMN deleted_at INTEGER;
+        ALTER TABLE sessions ADD COLUMN wont_bill_at INTEGER;
+        ALTER TABLE counties ADD COLUMN rate_cents INTEGER;
+        ALTER TABLE counties ADD COLUMN session_minutes INTEGER;
+        ALTER TABLE counties ADD COLUMN cpt_code TEXT NOT NULL DEFAULT '';
+        ALTER TABLE settings ADD COLUMN next_invoice_number INTEGER NOT NULL DEFAULT 1000;
+        """,
     ]
 
     static func migrate(_ db: Database) throws {

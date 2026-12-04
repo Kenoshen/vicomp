@@ -54,7 +54,7 @@ struct InvoicesView: View {
             NewInvoiceSheet { openWindow(id: "invoice", value: $0) }
         }
         .confirmDelete($deleting, title: { "Delete \($0.number)?" },
-                       message: { _ in "Its sessions become uninvoiced again and can go on a new invoice." }) { inv in
+                       message: { _ in "Its sessions are marked as not billed again and can go on a new invoice. The invoice number isn't reused." }) { inv in
             model.perform { try model.store.deleteInvoice(inv.id) }
         }
     }
@@ -103,7 +103,7 @@ struct NewInvoiceSheet: View {
             Text("New Invoice").font(.headline)
             Picker("Client", selection: $clientID) {
                 Text("Choose…").tag(Int64(0))
-                ForEach(model.clients) { c in Text(c.fullName).tag(c.id) }
+                ForEach(model.activeClients) { c in Text(c.fullName).tag(c.id) }
             }
 
             if clientID != 0 {

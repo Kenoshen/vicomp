@@ -44,7 +44,7 @@ enum InvoicePDF {
     static func save(_ d: InvoiceDetail, model: AppModel) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = "\(d.invoice.number).pdf"
+        panel.nameFieldStringValue = d.fileName
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try data(for: d).write(to: url, options: .atomic)
@@ -68,8 +68,10 @@ enum InvoicePDF {
         info.leftMargin = 0
         info.rightMargin = 0
         info.jobDisposition = .spool
-        doc.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true)?
-            .runModal(for: NSApp.keyWindow ?? NSWindow(), delegate: nil, didRun: nil, contextInfo: nil)
+        guard let op = doc.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true) else { return }
+        // The print dialog's "Save as PDF" names the file after the job title.
+        op.jobTitle = String(d.fileName.dropLast(".pdf".count))
+        op.runModal(for: NSApp.keyWindow ?? NSWindow(), delegate: nil, didRun: nil, contextInfo: nil)
     }
 }
 

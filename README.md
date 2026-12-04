@@ -29,22 +29,27 @@ To check that it holds no network connections while running:
 
 | Section    | What it holds |
 |------------|---------------|
-| Counties   | Payer agencies: name, contact, address, phone, email. |
+| Counties   | Payer agencies: name, contact, address, phone, email, and optional session defaults (rate, minutes, CPT code). |
 | Clinicians | Providers: name, credentials, NPI, tax ID, address, phone, email. Selecting one lists their clients. |
-| Clients    | Linked to one county and one clinician. Date of birth, claim number, notes. |
-| Sessions   | Date, minutes, amount, CPT code (default 90834) and notes. New sessions start from the Settings defaults. |
-| Invoices   | Created per client by rolling up every session not yet invoiced. Status: draft, sent, paid. |
-| Settings   | Practice and billing details (the invoice "From" block), "make checks payable to", session defaults. |
+| Clients    | Linked to one county and one clinician. Date of birth, claim number, notes. Can be archived or deleted. |
+| Sessions   | Date, minutes, amount, CPT code (default 90834) and notes. New sessions start from the county's defaults, then Settings. |
+| Invoices   | Created per client by rolling up every session not yet invoiced. Numbered from 1000 up. Status: draft, sent, paid. |
+| Settings   | Practice and billing details (the invoice "From" block), "make checks payable to", session defaults, backups. |
 
 - A clinician's own address, contact or ID fields override the practice details
   on their invoices. Fields they leave blank fall back to Settings.
 - Once a session is on an invoice it is locked: it can't be edited, deleted or
   invoiced again. Deleting the invoice releases its sessions.
+- A session marked **Won't Bill** stays off invoices and out of the unbilled total.
 - Invoices open in their own window with **Save PDF…** (⌘S) and **Print…** (⌘P).
-  PDFs are US Letter and split onto more pages when needed.
-- Deleting a client also deletes their sessions and invoices. Deleting a county
-  or clinician only unlinks them from clients.
-- Overview shows unbilled, outstanding and paid totals.
+  PDFs are US Letter, split onto more pages when needed, and named like
+  `AL 03.01.2026 to 03.29.2026.pdf` (client initials, first and last session date).
+- Deleting a client or an invoice is a soft delete: the row gets a `deleted_at`
+  timestamp and stays in the database. A deleted client's sessions and invoices
+  disappear with them. An archived client stays in the client list but leaves
+  every picker. Deleting a county or clinician only unlinks them from clients.
+- Overview shows unbilled, outstanding and paid totals, quick actions, and any
+  setup steps not done yet.
 
 Keyboard: ⌘1–⌘7 switch sections, ⌘N adds a session, ⇧⌘N adds a client, ⇧⌘I
 starts an invoice, ⌘, opens Settings, ⇧⌘B backs up.

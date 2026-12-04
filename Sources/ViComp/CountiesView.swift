@@ -24,6 +24,14 @@ struct CountiesView: View {
                     TableColumn("State", value: \.state).width(50)
                     TableColumn("Phone", value: \.phone)
                     TableColumn("Email", value: \.email)
+                    TableColumn("Rate") { c in
+                        if let cents = c.rateCents {
+                            Text(Money.format(cents)).monospacedDigit()
+                        } else {
+                            Text("Default").foregroundStyle(.secondary)
+                        }
+                    }
+                    .width(min: 60, ideal: 80)
                 }
                 .contextMenu(forSelectionType: County.ID.self) { ids in
                     if let county = find(ids) {
@@ -75,6 +83,18 @@ struct CountyForm: View {
                 TextField("Phone", text: $county.phone)
                 TextField("Email", text: $county.email)
             }
+            Section {
+                OptionalMoneyField(title: "Rate ($)", cents: $county.rateCents,
+                                   placeholder: MoneyField.string(model.settings.defaultSessionRateCents))
+                OptionalIntField(title: "Length (minutes)", value: $county.sessionMinutes,
+                                 placeholder: String(model.settings.defaultSessionMinutes))
+                TextField("CPT code", text: $county.cptCode, prompt: Text(model.settings.defaultCPTCode))
+            } header: {
+                Text("Session defaults")
+            } footer: {
+                Text("Used for new sessions of this county's clients. Leave a field blank to use the default from Settings.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -82,7 +102,7 @@ struct CountyForm: View {
 extension County {
     var trimmed: County {
         var c = self
-        for path in [\County.name, \.contactName, \.address, \.city, \.state, \.zip, \.phone, \.email] {
+        for path in [\County.name, \.contactName, \.address, \.city, \.state, \.zip, \.phone, \.email, \.cptCode] {
             c[keyPath: path] = c[keyPath: path].trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return c

@@ -36,13 +36,15 @@ public final class Store {
     // MARK: Counties
 
     private static let countyColumns =
-        "id, name, contact_name, address, city, state, zip, phone, email, created_at"
+        "id, name, contact_name, address, city, state, zip, phone, email, created_at, rate_cents, session_minutes, cpt_code"
 
     private static func county(_ r: Row) -> County {
         var c = County()
         c.id = r.int(0); c.name = r.text(1); c.contactName = r.text(2); c.address = r.text(3)
         c.city = r.text(4); c.state = r.text(5); c.zip = r.text(6); c.phone = r.text(7)
         c.email = r.text(8); c.createdAt = date(r.int(9))
+        c.rateCents = r.optionalInt(10).map(Int.init); c.sessionMinutes = r.optionalInt(11).map(Int.init)
+        c.cptCode = r.text(12)
         return c
     }
 
@@ -58,15 +60,20 @@ public final class Store {
     @discardableResult
     public func save(_ c: County) throws -> Int64 {
         let fields: [SQLValue] = [.text(c.name), .text(c.contactName), .text(c.address), .text(c.city),
-                                  .text(c.state), .text(c.zip), .text(c.phone), .text(c.email)]
+                                  .text(c.state), .text(c.zip), .text(c.phone), .text(c.email),
+                                  .optionalInt(c.rateCents.map(Int64.init)),
+                                  .optionalInt(c.sessionMinutes.map(Int64.init)),
+                                  .text(c.cptCode.trimmingCharacters(in: .whitespaces))]
         if c.id == 0 {
             return try db.insert("""
-                INSERT INTO counties (name, contact_name, address, city, state, zip, phone, email, created_at)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                INSERT INTO counties (name, contact_name, address, city, state, zip, phone, email,
+                    rate_cents, session_minutes, cpt_code, created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                 """, fields + [timestamp])
         }
         try db.run("""
-            UPDATE counties SET name=?, contact_name=?, address=?, city=?, state=?, zip=?, phone=?, email=?
+            UPDATE counties SET name=?, contact_name=?, address=?, city=?, state=?, zip=?, phone=?, email=?,
+                rate_cents=?, session_minutes=?, cpt_code=?
             WHERE id=?
             """, fields + [.int(c.id)])
         return c.id
@@ -127,14 +134,18 @@ public final class Store {
 
     // MARK: Clients
 
+    // Soft-deleted clients are left out of every read. Append further
+    // conditions with " AND ...".
     private static let clientSelect = """
         SELECT cl.id, cl.first_name, cl.last_name, cl.date_of_birth, cl.county_id, cl.clinician_id,
             cl.claim_number, cl.notes, cl.created_at,
             COALESCE(co.name, ''),
-            COALESCE(cli.first_name || ' ' || cli.last_name, '')
+            COALESCE(cli.first_name || ' ' || cli.last_name, ''),
+            cl.archived_at
         FROM clients cl
         LEFT JOIN counties co ON co.id = cl.county_id
         LEFT JOIN clinicians cli ON cli.id = cl.clinician_id
+        WHERE cl.deleted_at IS NULL
         """
 
     private static let clientOrder = " ORDER BY cl.last_name COLLATE NOCASE, cl.first_name COLLATE NOCASE"
@@ -146,20 +157,22 @@ public final class Store {
         c.countyID = r.optionalInt(4); c.clinicianID = r.optionalInt(5)
         c.claimNumber = r.text(6); c.notes = r.text(7); c.createdAt = date(r.int(8))
         c.countyName = r.text(9); c.clinicianName = r.text(10)
+        c.archivedAt = r.optionalInt(11).map(date)
         return c
     }
 
+    /// Every client not deleted, archived ones included.
     public func clients() throws -> [Client] {
         try db.query(Self.clientSelect + Self.clientOrder, [], Self.client)
     }
 
     public func clients(clinicianID: Int64) throws -> [Client] {
-        try db.query(Self.clientSelect + " WHERE cl.clinician_id = ?" + Self.clientOrder,
+        try db.query(Self.clientSelect + " AND cl.clinician_id = ?" + Self.clientOrder,
                      [.int(clinicianID)], Self.client)
     }
 
     public func client(_ id: Int64) throws -> Client? {
-        try db.queryOne(Self.clientSelect + " WHERE cl.id = ?", [.int(id)], Self.client)
+        try db.queryOne(Self.clientSelect + " AND cl.id = ?", [.int(id)], Self.client)
     }
 
     @discardableResult
@@ -183,21 +196,36 @@ public final class Store {
         return c.id
     }
 
-    /// Also deletes the client's sessions and invoices.
+    /// Soft delete: stamps deleted_at. The client, their sessions and their
+    /// invoices then drop out of every list and total, but stay in the file.
     public func deleteClient(_ id: Int64) throws {
-        try db.run("DELETE FROM clients WHERE id = ?", [.int(id)])
+        try db.run("UPDATE clients SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", [timestamp, .int(id)])
+    }
+
+    /// Archived clients stay in the client list but leave the pickers.
+    public func setArchived(_ archived: Bool, clientID: Int64) throws {
+        if archived {
+            try db.run("UPDATE clients SET archived_at = COALESCE(archived_at, ?) WHERE id = ?",
+                       [timestamp, .int(clientID)])
+        } else {
+            try db.run("UPDATE clients SET archived_at = NULL WHERE id = ?", [.int(clientID)])
+        }
     }
 
     // MARK: Sessions
 
+    // Sessions of soft-deleted clients are left out. Append further conditions
+    // with " AND ...".
     private static let sessionSelect = """
         SELECT s.id, s.client_id, s.session_date, s.duration_minutes, s.amount_cents, s.cpt_code,
             s.notes, s.invoice_id, s.created_at,
             c.first_name || ' ' || c.last_name,
-            COALESCE(i.invoice_number, '')
+            COALESCE(i.invoice_number, ''),
+            s.wont_bill_at
         FROM sessions s
         JOIN clients c ON c.id = s.client_id
         LEFT JOIN invoices i ON i.id = s.invoice_id
+        WHERE c.deleted_at IS NULL
         """
 
     private static func session(_ r: Row) -> Session {
@@ -207,6 +235,7 @@ public final class Store {
         s.durationMinutes = Int(r.int(3)); s.amountCents = Int(r.int(4)); s.cptCode = r.text(5)
         s.notes = r.text(6); s.invoiceID = r.optionalInt(7); s.createdAt = date(r.int(8))
         s.clientName = r.text(9); s.invoiceNumber = r.text(10)
+        s.wontBillAt = r.optionalInt(11).map(date)
         return s
     }
 
@@ -214,23 +243,26 @@ public final class Store {
         try db.query(Self.sessionSelect + " ORDER BY s.session_date DESC, s.id DESC", [], Self.session)
     }
 
-    /// Sessions that a new invoice for this client would include.
+    /// Sessions that a new invoice for this client would include: not yet
+    /// invoiced and not marked won't-bill.
     public func uninvoicedSessions(clientID: Int64) throws -> [Session] {
         try db.query(Self.sessionSelect + """
-             WHERE s.client_id = ? AND s.invoice_id IS NULL ORDER BY s.session_date, s.id
+             AND s.client_id = ? AND s.invoice_id IS NULL AND s.wont_bill_at IS NULL
+             ORDER BY s.session_date, s.id
             """, [.int(clientID)], Self.session)
     }
 
     public func sessions(invoiceID: Int64) throws -> [Session] {
-        try db.query(Self.sessionSelect + " WHERE s.invoice_id = ? ORDER BY s.session_date, s.id",
+        try db.query(Self.sessionSelect + " AND s.invoice_id = ? ORDER BY s.session_date, s.id",
                      [.int(invoiceID)], Self.session)
     }
 
     public func session(_ id: Int64) throws -> Session? {
-        try db.queryOne(Self.sessionSelect + " WHERE s.id = ?", [.int(id)], Self.session)
+        try db.queryOne(Self.sessionSelect + " AND s.id = ?", [.int(id)], Self.session)
     }
 
-    /// A new settings-based session for the form, dated today.
+    /// A new session for the form, dated today. Minutes, rate and CPT code come
+    /// from the client's county where it sets them, otherwise from Settings.
     public func newSession(clientID: Int64 = 0) throws -> Session {
         let st = try settings()
         var s = Session()
@@ -238,6 +270,11 @@ public final class Store {
         s.durationMinutes = st.defaultSessionMinutes
         s.amountCents = st.defaultSessionRateCents
         s.cptCode = st.defaultCPTCode
+        if clientID != 0, let countyID = try client(clientID)?.countyID, let county = try county(countyID) {
+            if let minutes = county.sessionMinutes { s.durationMinutes = minutes }
+            if let cents = county.rateCents { s.amountCents = cents }
+            if !county.cptCode.isEmpty { s.cptCode = county.cptCode }
+        }
         return s
     }
 
@@ -269,13 +306,26 @@ public final class Store {
         if changed == 0 { throw StoreError.sessionLocked }
     }
 
+    /// Marks an uninvoiced session as one that will never be billed (or undoes
+    /// that). Won't-bill sessions stay off invoices and out of the unbilled total.
+    public func setWontBill(_ wontBill: Bool, sessionID: Int64) throws {
+        let changed = try db.run("""
+            UPDATE sessions SET wont_bill_at = \(wontBill ? "COALESCE(wont_bill_at, ?)" : "NULL")
+            WHERE id = ? AND invoice_id IS NULL
+            """, (wontBill ? [timestamp] : []) + [.int(sessionID)])
+        if changed == 0 { throw StoreError.sessionLocked }
+    }
+
     // MARK: Invoices
 
+    // Soft-deleted invoices, and those of soft-deleted clients, are left out.
+    // Append further conditions with " AND ...".
     private static let invoiceSelect = """
         SELECT i.id, i.client_id, i.invoice_number, i.status, i.total_cents, i.created_at,
             c.first_name || ' ' || c.last_name
         FROM invoices i
         JOIN clients c ON c.id = i.client_id
+        WHERE i.deleted_at IS NULL AND c.deleted_at IS NULL
         """
 
     private static func invoice(_ r: Row) -> Invoice {
@@ -291,36 +341,34 @@ public final class Store {
     }
 
     public func invoice(_ id: Int64) throws -> Invoice? {
-        try db.queryOne(Self.invoiceSelect + " WHERE i.id = ?", [.int(id)], Self.invoice)
+        try db.queryOne(Self.invoiceSelect + " AND i.id = ?", [.int(id)], Self.invoice)
     }
 
+    public static let firstInvoiceNumber = 1000
+
     /// Rolls every uninvoiced session for the client into a new invoice and
-    /// stamps those sessions with it, all in one transaction. Returns the new id.
+    /// stamps those sessions with it, all in one transaction. Invoice numbers
+    /// count up from 1000 and are never reused, even after a delete. Returns
+    /// the new id.
     public func createInvoice(clientID: Int64) throws -> Int64 {
         try db.transaction {
             let sessions = try uninvoicedSessions(clientID: clientID)
             guard !sessions.isEmpty else { throw StoreError.noUninvoicedSessions }
             let total = sessions.reduce(0) { $0 + $1.amountCents }
 
-            let stamp = DateFormatter()
-            stamp.locale = Locale(identifier: "en_US_POSIX")
-            stamp.dateFormat = "yyyyMMdd-HHmmss"
-            let base = "INV-\(stamp.string(from: now()))-\(clientID)"
-            // Two invoices for one client in the same second would collide.
-            var number = base
-            var suffix = 2
-            while try db.queryOne("SELECT 1 FROM invoices WHERE invoice_number = ?", [.text(number)], { _ in true }) != nil {
-                number = "\(base)-\(suffix)"
-                suffix += 1
-            }
+            // BEGIN IMMEDIATE holds the write lock, so read-then-bump is atomic.
+            let number = try db.queryOne("SELECT next_invoice_number FROM settings WHERE id = 1") { $0.int(0) }
+                ?? Int64(Self.firstInvoiceNumber)
+            try db.run("UPDATE settings SET next_invoice_number = ? WHERE id = 1", [.int(number + 1)])
 
             let invoiceID = try db.insert("""
                 INSERT INTO invoices (client_id, invoice_number, status, total_cents, created_at)
                 VALUES (?, ?, 'draft', ?, ?)
-                """, [.int(clientID), .text(number), .int(total), timestamp])
-            let stamped = try db.run(
-                "UPDATE sessions SET invoice_id = ? WHERE client_id = ? AND invoice_id IS NULL",
-                [.int(invoiceID), .int(clientID)])
+                """, [.int(clientID), .text(String(number)), .int(total), timestamp])
+            let stamped = try db.run("""
+                UPDATE sessions SET invoice_id = ?
+                WHERE client_id = ? AND invoice_id IS NULL AND wont_bill_at IS NULL
+                """, [.int(invoiceID), .int(clientID)])
             precondition(stamped == sessions.count, "session count changed inside a transaction")
             return invoiceID
         }
@@ -330,9 +378,13 @@ public final class Store {
         try db.run("UPDATE invoices SET status = ? WHERE id = ?", [.text(status.rawValue), .int(invoiceID)])
     }
 
-    /// Deletes the invoice. Its sessions become uninvoiced (and editable) again.
+    /// Soft delete: stamps deleted_at and releases the invoice's sessions,
+    /// which become unbilled (and editable) again.
     public func deleteInvoice(_ id: Int64) throws {
-        try db.run("DELETE FROM invoices WHERE id = ?", [.int(id)])
+        try db.transaction {
+            try db.run("UPDATE invoices SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", [timestamp, .int(id)])
+            try db.run("UPDATE sessions SET invoice_id = NULL WHERE invoice_id = ?", [.int(id)])
+        }
     }
 
     public func invoiceDetail(_ id: Int64) throws -> InvoiceDetail {
@@ -412,14 +464,17 @@ public final class Store {
     public func summary() throws -> Summary {
         var s = Summary()
         _ = try db.queryOne("""
-            SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM sessions WHERE invoice_id IS NULL
+            SELECT COUNT(*), COALESCE(SUM(s.amount_cents), 0)
+            FROM sessions s JOIN clients c ON c.id = s.client_id
+            WHERE s.invoice_id IS NULL AND s.wont_bill_at IS NULL AND c.deleted_at IS NULL
             """) { r in s.uninvoicedSessions = Int(r.int(0)); s.uninvoicedCents = Int(r.int(1)) }
         _ = try db.queryOne("""
             SELECT
-                COALESCE(SUM(CASE WHEN status != 'paid' THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN status != 'paid' THEN total_cents ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN status = 'paid' THEN total_cents ELSE 0 END), 0)
-            FROM invoices
+                COALESCE(SUM(CASE WHEN i.status != 'paid' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.status != 'paid' THEN i.total_cents ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.status = 'paid' THEN i.total_cents ELSE 0 END), 0)
+            FROM invoices i JOIN clients c ON c.id = i.client_id
+            WHERE i.deleted_at IS NULL AND c.deleted_at IS NULL
             """) { r in
             s.outstandingInvoices = Int(r.int(0)); s.outstandingCents = Int(r.int(1)); s.paidCents = Int(r.int(2))
         }
